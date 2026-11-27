@@ -167,11 +167,9 @@ def _():
     2. submuestra fija de **{N_FILAS:,}** filas (`random_state={SEED}`) para que la búsqueda de
        Random Forest sea viable en una laptop.
 
-    **Limitación conocida:** `02` imputa las numéricas con la mediana/media de toda la muestra
-    antes de dividirla. Como los nulos de `duration`, `music_duration` y `vq_score` son
-    marginales (ver la salida de `numerical_imputation` en `02`), el efecto sobre la evaluación
-    es despreciable; todo el preprocesamiento que sí aprende de los datos en este notebook
-    (encoders, escalado, imputación) se ajusta únicamente con train.
+    **Faltantes:** `02` ya no imputa; conserva los faltantes (por ejemplo, 1,993 de
+    `music_duration` y 1,003 de `item_mute`). La imputación por mediana vive dentro del
+    `Pipeline`, igual que encoders y escalado, así que se ajusta únicamente con train.
     """)
     return
 
@@ -559,7 +557,8 @@ def construir_pipeline(familia: str, parametros: dict) -> Pipeline:
                 "numericas",
                 Pipeline(
                     [
-                        # ("imputar", SimpleImputer(strategy="median")), # Esto no es necesario desde que los datos fueron previamente imputados
+                        # 02 conserva los faltantes: la mediana se aprende sólo con train en cada fit
+                        ("imputar", SimpleImputer(strategy="median")),
                         ("escalar", StandardScaler()),
                     ]
                 ),

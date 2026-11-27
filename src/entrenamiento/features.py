@@ -15,6 +15,7 @@ from sklearn.compose import ColumnTransformer
 from sklearn.decomposition import TruncatedSVD
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.impute import SimpleImputer
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.pipeline import Pipeline
@@ -27,9 +28,9 @@ from sklearn.preprocessing import (
 
 from entrenamiento.configuracion import (
     BOOLEAN_FEATURES,
+    DERIVED_FEATURES,
     FEATURES,
     FREQ_FEATURES,
-    NUM_PIPELINE_FEATURES,
     NUMERICAL_FEATURES,
     OHE_FEATURES,
     SEED,
@@ -59,15 +60,23 @@ def contar_challenges(valor) -> int:
     return len(parsear_challenges(valor))
 
 
+CATEGORIA_FALTANTE = "desconocido"
+# Numéricas y derivadas (las booleanas tienen su propia rama con la moda)
+NUMERICAS_IMPUTABLES = NUMERICAL_FEATURES + DERIVED_FEATURES
+
+
 def preparar_features(df: pd.DataFrame) -> pd.DataFrame:
     """Transformaciones sin estado: no aprenden nada de los datos.
 
+    Los faltantes de numéricas y booleanas se conservan como NaN; los imputa el `Pipeline` con
+    valores aprendidos sólo en entrenamiento. En nominales, el faltante es una categoría propia.
     Si `df` trae `play_count` también calcula el target `log_play_count`.
     """
     salida = pd.DataFrame(index=df.index)
 
     for c in BOOLEAN_FEATURES:
-        salida[c] = df[c].astype(float)
+        # "boolean" acepta bool, boolean nullable y None; un faltante queda como NaN
+        salida[c] = df[c].astype("boolean").astype(float)
 
     for c in NUMERICAL_FEATURES:
         salida[c] = pd.to_numeric(df[c], errors="coerce")
@@ -84,7 +93,7 @@ def preparar_features(df: pd.DataFrame) -> pd.DataFrame:
     salida["dif_duracion_musica"] = (salida["duration"] - salida["music_duration"]).abs()
 
     for c in OHE_FEATURES + TE_FEATURES:
-        salida[c] = df[c].astype(str)
+        salida[c] = df[c].astype("string").fillna(CATEGORIA_FALTANTE).astype(str)
 
     # Texto crudo: lo vectorizan TF-IDF y la frecuencia de hashtags dentro del Pipeline
     salida["desc"] = desc.astype(str)
@@ -168,8 +177,27 @@ def construir_preprocesamiento() -> ColumnTransformer:
             ),
             ("texto_challenges", _texto(50, analyzer=parsear_challenges), "challenges"),
             ("texto_desc", _texto(30), "desc"),
-            # 02 ya imputó las numéricas, así que sólo se escalan
-            ("numericas", StandardScaler(), NUM_PIPELINE_FEATURES),
+            # La imputación se ajusta en cada fit, es decir, sólo con entrenamiento
+            (
+                "numericas",
+                Pipeline(
+                    [
+                        ("imputar", SimpleImputer(strategy="median")),
+                        ("escalar", StandardScaler()),
+                    ]
+                ),
+                NUMERICAS_IMPUTABLES,
+            ),
+            (
+                "booleanas",
+                Pipeline(
+                    [
+                        ("imputar", SimpleImputer(strategy="most_frequent")),
+                        ("escalar", StandardScaler()),
+                    ]
+                ),
+                BOOLEAN_FEATURES,
+            ),
             (
                 "baja_cardinalidad",
                 OneHotEncoder(
