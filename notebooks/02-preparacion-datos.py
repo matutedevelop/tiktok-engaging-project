@@ -149,8 +149,10 @@ def _(
         for _c in BOOLEAN_FEATURES:
             _s = _df[_c]
             if pd.api.types.is_string_dtype(_s):
-                _s = _s.astype(str).str.strip().str.lower().map(_map)
-            _df[_c] = _s.astype("bool")
+                # .str sobre dtype string conserva <NA>; map deja NaN lo que no reconoce
+                _s = _s.astype("string").str.strip().str.lower().map(_map)
+            # "boolean" (nullable) conserva el faltante: astype("bool") lo convertiría en True
+            _df[_c] = _s.astype("boolean")
 
         # *id -> category (más ligero que object y semánticamente correcto)
         for _c in ID_FEATURES:
@@ -173,24 +175,32 @@ def _(
 @app.cell
 def _():
     mo.md("""
-    ## 3. Imputación de numéricas y de categoricas
+    ## 3. Faltantes: se conservan hasta después de dividir
 
+    Esta preparación se aplica a la muestra completa **antes** de separar entrenamiento,
+    validación y prueba. Por eso aquí no se calcula ningún estadístico (media, mediana o moda):
+    si se imputara aquí, el valor de relleno incorporaría información de validación y prueba.
 
-    en retrospectiva, consideramos como algo mas prudente el imputar las descripciones vacias con `'NA'`
+    - **Numéricas** (`music_duration`, `vq_score`, `duration`) y **booleanas** (`item_mute`):
+      se dejan como faltantes. La imputación vive dentro del `Pipeline` de scikit-learn
+      (`src/entrenamiento/features.py`): `SimpleImputer` aprende la mediana (numéricas) y el valor
+      más frecuente (booleanas) **sólo con entrenamiento** y aplica esos mismos valores a
+      validación, prueba y a la API.
+    - **Nominales:** `poi_tt_type_name_tiny` ya no se imputa con la moda. Sus faltantes, igual
+      que los de `music_id`, `music_author_name` y `city_code`, se tratan como una categoría
+      propia (`desconocido`) en `preparar_features`; es una regla fija, sin estadísticos.
+    - **Reglas fijas que no dependen de los datos:** las descripciones vacías se rellenan con
+      `'NA'` y `diversification_id` faltante con `'Unknown'`. No usan información de ninguna
+      partición, así que pueden aplicarse antes de dividir.
     """)
     return
 
 
 @app.function
 def cat_imputation(df: pd.DataFrame) -> pd.DataFrame:
-
-    # We impute nulls by mode or by `Null` value based on the proportion of nulls of each variable
-    # and the context avaliable for each variable
+    """Rellenos con constantes: no calculan nada a partir de los datos."""
     _df = df.copy(deep=True)
     _df["desc"] = _df["desc"].fillna("NA")
-    _df["poi_tt_type_name_tiny"] = _df["poi_tt_type_name_tiny"].fillna(
-        _df["poi_tt_type_name_tiny"].mode()[0]
-    )
     _df["diversification_id"] = (
         _df["diversification_id"]
         .astype("string")
@@ -200,56 +210,36 @@ def cat_imputation(df: pd.DataFrame) -> pd.DataFrame:
     return _df
 
 
-@app.cell
-def _(NUMERICAL_FEATURES):
-    def numerical_imputation(df: pd.DataFrame) -> pd.DataFrame:
-
-        _df = df.copy()
-
-        for _c in NUMERICAL_FEATURES:
-            _skew = _df[_c].skew(skipna=True)
-            if np.isnan(_skew) or abs(_skew) > 1:
-                _valor, _estrategia = _df[_c].median(), "median"
-            else:
-                _valor, _estrategia = _df[_c].mean(), "mean"
-            _n = int(_df[_c].isna().sum())
-            _df[_c] = _df[_c].fillna(_valor)
-            print(
-                f"[numerical_imputation]: Column: {_c}, Estrategia: {_estrategia}, valor: {_valor}, num_imputados: {_n}"
-            )
-
-        return _df
-
-    return (numerical_imputation,)
-
-
 @app.cell(hide_code=True)
 def _():
     mo.md(r"""
-    ## 4. Dropeo de nulos
+    ## 4. Filas sin target
+
+    Sólo se eliminan las filas sin `play_count`: sin target no pueden entrenar ni evaluar. Las
+    filas con faltantes en otras columnas se conservan para que el `Pipeline` las impute con los
+    valores aprendidos en entrenamiento.
     """)
     return
 
 
 @app.function
-def drop_nulls(df: pd.DataFrame) -> pd.DataFrame:
-    return df.dropna()
+def drop_nulls(df: pd.DataFrame, target: str = "play_count") -> pd.DataFrame:
+    return df.dropna(subset=[target])
 
 
 @app.cell
 def _():
     mo.md("""
-    ## 5. Nulos residuales
+    ## 5. Resultado y faltantes conservados
     """)
     return
 
 
 @app.cell
-def _(df_raw, drop_columns, fix_dtypes, numerical_imputation):
+def _(df_raw, drop_columns, fix_dtypes):
     df_final = (
         df_raw.pipe(drop_columns)
         .pipe(fix_dtypes)
-        .pipe(numerical_imputation)
         .pipe(cat_imputation)
         .pipe(drop_nulls)
     )
@@ -258,14 +248,66 @@ def _(df_raw, drop_columns, fix_dtypes, numerical_imputation):
 
 @app.cell
 def _(df_final):
-    # Descomenta para guardar el resultado
-    # df_final.to_parquet("data_clean.parquet", index=False)
+    _nulos = df_final.isna().sum()
+    pd.DataFrame(
+        {
+            "faltantes": _nulos,
+            "porcentaje": (100 * _nulos / len(df_final)).round(3),
+        }
+    ).query("faltantes > 0")
+    return
+
+
+@app.cell(hide_code=True)
+def _():
+    mo.md(r"""
+    ### Comprobación del mapeo t/f
+
+    Conteos de verdaderos, falsos y faltantes de cada booleana en el crudo y después de la
+    preparación. Deben coincidir: el mapeo no puede convertir un faltante en `True`. La versión
+    anterior usaba `astype("bool")`, que convertía los 1,003 faltantes de `item_mute` en `True`
+    (2,282 verdaderos reales pasaban a 3,285).
+    """)
+    return
+
+
+@app.cell
+def _(BOOLEAN_FEATURES, df_final, df_raw):
+    _filas = []
+    for _c in BOOLEAN_FEATURES:
+        _crudo = df_raw[_c].astype("string").str.strip().str.lower()
+        _prep = df_final[_c]
+        _filas.append(
+            {
+                "variable": _c,
+                "crudo_t": int((_crudo == "t").sum()),
+                "crudo_f": int((_crudo == "f").sum()),
+                "crudo_nulos": int(_crudo.isna().sum()),
+                "prep_true": int((_prep == True).sum()),  # noqa: E712
+                "prep_false": int((_prep == False).sum()),  # noqa: E712
+                "prep_nulos": int(_prep.isna().sum()),
+            }
+        )
+    conteos_booleanas = pd.DataFrame(_filas)
+    _iguales = (
+        (conteos_booleanas["crudo_t"] == conteos_booleanas["prep_true"])
+        & (conteos_booleanas["crudo_f"] == conteos_booleanas["prep_false"])
+        & (conteos_booleanas["crudo_nulos"] == conteos_booleanas["prep_nulos"])
+    )
+    # Ninguna fila se elimina por estas columnas, así que los conteos deben ser idénticos
+    assert _iguales.all(), "El mapeo t/f cambió algún conteo"
+    conteos_booleanas
+    return
+
+
+@app.cell
+def _(df_final):
     df_final.describe(include="all").T
     return
 
 
 @app.cell
-def _(ROOT, drop_columns, fix_dtypes, numerical_imputation):
+def _(ROOT, drop_columns, fix_dtypes):
     app = typer.Typer()
 
     @app.command()
@@ -274,7 +316,6 @@ def _(ROOT, drop_columns, fix_dtypes, numerical_imputation):
         (
             df.pipe(drop_columns)
             .pipe(fix_dtypes)
-            .pipe(numerical_imputation)
             .pipe(cat_imputation)
             .pipe(drop_nulls)
             .to_parquet(ROOT / "data" / "interim" / "sample_data.parquet")
@@ -286,7 +327,6 @@ def _(ROOT, drop_columns, fix_dtypes, numerical_imputation):
         (
             df.pipe(drop_columns)
             .pipe(fix_dtypes)
-            .pipe(numerical_imputation)
             .pipe(cat_imputation)
             .pipe(drop_nulls)
             .to_parquet(ROOT / "data" / "interim" / "data.parquet")
