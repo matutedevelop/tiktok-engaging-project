@@ -25,7 +25,7 @@ El modelo `champion` es un **LightGBM** sobre $\log(1 + \text{play\_count})$, en
 | MAE (escala log) | 1.642 |
 | Spearman | 0.406 |
 
-Comparación de las tres familias en la misma corrida del flow (mismos datos, particiones y preprocesamiento; ranking por RMSLE de test):
+Comparación de las tres familias en la misma corrida del flow (mismos datos, particiones y preprocesamiento; ranking por RMSLE de validación, test sólo como evaluación final):
 
 | Familia | Versión | Alias | RMSLE validación | RMSLE test | $R^2$ test | Spearman test |
 |---|---:|---|---:|---:|---:|---:|
@@ -121,7 +121,7 @@ El modelo se entrena y registra en un proceso aparte. La API solo lo carga y sir
 | Versión seleccionada | **versión 3 (`lightgbm`) con alias `champion`** |
 | Otras versiones | versión 2 (`random_forest`) → `challenger`; versión 1 (`ridge`) → `candidate` |
 
-Todas las familias y corridas usan el mismo experimento. Cada versión del modelo lleva los tags `family`, `final_run_id`, `hpo_run_id`, `test_rmsle`, `test_r2` y `prefect_run`, que la relacionan con su run de procedencia y con la corrida de Prefect que la creó. Los aliases se asignan por RMSLE de test en cada corrida del flow; no se fija de antemano qué familia gana.
+Todas las familias y corridas usan el mismo experimento. Cada versión del modelo lleva los tags `family`, `final_run_id`, `hpo_run_id`, `test_rmsle`, `test_r2` y `prefect_run`, que la relacionan con su run de procedencia y con la corrida de Prefect que la creó. Los aliases se asignan por **RMSLE de validación** (el del mejor trial de cada búsqueda) en cada corrida del flow; el RMSLE de test sólo reporta el desempeño final del modelo elegido y no interviene en la selección. No se fija de antemano qué familia gana.
 
 La ejecución remota la hizo una sola persona del equipo, con su cuenta de Databricks y su `.env` local; el resto del equipo colaboró en código, análisis, API, interfaz y documentación (detalle en la descripción del PR).
 
@@ -237,7 +237,7 @@ uv run python -m entrenamiento.flujo --sin-tuning --identificador sin-hpo
 
 Para una prueba rápida antes de la corrida completa: `--hacer-tuning --n-filas 5000 --n-trials 2`.
 
-El flow termina con tres versiones nuevas del modelo en Unity Catalog y los aliases `champion`, `challenger` y `candidate` asignados por RMSLE de test. Para revisar el resultado desde un notebook:
+El flow termina con tres versiones nuevas del modelo en Unity Catalog y los aliases `champion`, `challenger` y `candidate` asignados por RMSLE de validación. Para revisar el resultado desde un notebook:
 
 ```bash
 uv run marimo edit notebooks/05-pipeline.py
