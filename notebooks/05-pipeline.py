@@ -117,7 +117,7 @@ def _():
     | 7 | `entrenar-{familia}` | parámetros, train + validación | `Pipeline` ajustado y tiempo | el preprocesamiento se ajusta dentro del `Pipeline` |
     | 8 | `evaluar-{familia}` | `Pipeline` ajustado, **test** | RMSLE, $R^2$, MAE log, Spearman | primera y única vez que se consulta el test |
     | 9 | `registrar-{familia}` | modelo, métricas, ejemplo | run `<familia>-final` anidado en `hpo-<familia>`, nueva versión en UC | modelo con firma, ejemplo de entrada y tags de familia, run y métricas |
-    | 10 | `asignar-aliases` | las tres versiones | ranking | menor RMSLE de test → `champion`, luego `challenger` y `candidate` |
+    | 10 | `asignar-aliases` | las tres versiones | ranking | menor RMSLE de validación → `champion`, luego `challenger` y `candidate`; test sólo se reporta |
     | 11 | `verificar-champion` | nombre del modelo, ejemplo | versión cargada y predicciones | carga `models:/<modelo>@champion` igual que la API |
     """)
     return
@@ -144,8 +144,13 @@ def _():
       JSON guarda el `hpo_run_id`, así que los runs finales de una corrida sin HPO se cuelgan del
       mismo `hpo-<familia>` que encontró los parámetros.
     - **Separación de datos.** El test no aparece en la firma de las funciones de HPO (se comprueba
-      en la sección 6). Los parámetros se eligen con validación; el test sólo ordena los tres
-      modelos finales, como en la Clase 13.
+      en la sección 6). Los hiperparámetros **y la familia `champion`** se eligen con el RMSLE de
+      validación; el test se consulta una sola vez, después de elegir, y sólo reporta el
+      desempeño final.
+    - **Imputación sin fuga.** `02` conserva los faltantes y el `Pipeline` los imputa:
+      `SimpleImputer` aprende la mediana de las numéricas y el valor más frecuente de las
+      booleanas sólo con entrenamiento y aplica esos mismos valores a validación, prueba y API.
+      Los faltantes de las nominales son la categoría fija `desconocido`.
     - **Mismo preprocesamiento en entrenamiento e inferencia.** El modelo registrado es
       `preparar_features → ColumnTransformer → estimador`. Los transformers propios viven en
       `entrenamiento.features`, un módulo instalado con el proyecto, para que el pickle se pueda

@@ -222,7 +222,11 @@ def registrar_modelo_final(
         mlflow.log_params(hpo["params"])
         mlflow.log_metrics(
             {f"test_{k}": v for k, v in metricas.items()}
-            | {"training_time_seconds": entrenamiento["training_time_seconds"]}
+            | {
+                # Métrica de selección (mejor trial) junto a las de evaluación final
+                "val_rmsle": hpo["rmsle_validacion"],
+                "training_time_seconds": entrenamiento["training_time_seconds"],
+            }
         )
         mlflow.set_tags(
             TAGS_PROYECTO
@@ -247,6 +251,7 @@ def registrar_modelo_final(
         "family": familia,
         "final_run_id": run.info.run_id,
         "hpo_run_id": hpo["hpo_run_id"],
+        "val_rmsle": f"{hpo['rmsle_validacion']:.6f}",
         "test_rmsle": f"{metricas['rmsle']:.6f}",
         "test_r2": f"{metricas['r2']:.6f}",
         "prefect_run": identificador,
@@ -257,7 +262,8 @@ def registrar_modelo_final(
         modelo_registrado,
         version.version,
         description=(
-            f"{familia} entrenado con train+validación ({len(desarrollo):,} filas) y evaluado "
+            f"{familia} seleccionado por RMSLE de validación={hpo['rmsle_validacion']:.4f}; "
+            f"reentrenado con train+validación ({len(desarrollo):,} filas) y evaluado una vez "
             f"en test: RMSLE={metricas['rmsle']:.4f}, R2={metricas['r2']:.4f}. "
             f"Run {nombre_familia(familia)}-final ({run.info.run_id})."
         ),
@@ -278,8 +284,12 @@ def registrar_modelo_final(
 
 @task(name="asignar-aliases", task_run_name="asignar-aliases", cache_policy=NO_CACHE)
 def asignar_aliases(resultados: list[dict], modelo_registrado: str) -> pd.DataFrame:
-    """Menor RMSLE de test -> champion; no se fija de antemano qué familia gana."""
-    ranking = pd.DataFrame(resultados).sort_values("test_rmsle").reset_index(drop=True)
+    """Menor RMSLE de validación -> champion; no se fija de antemano qué familia gana.
+
+    La selección usa sólo validación. El RMSLE de test se reporta como desempeño final del
+    modelo elegido, pero no interviene en el orden.
+    """
+    ranking = pd.DataFrame(resultados).sort_values("rmsle_validacion").reset_index(drop=True)
     ranking.insert(0, "posicion", range(1, len(ranking) + 1))
     ranking["alias"] = list(ALIASES[: len(ranking)])
     cliente = MlflowClient()
