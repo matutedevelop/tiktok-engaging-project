@@ -206,7 +206,7 @@ uv run marimo edit notebooks/01-eda.py
 uv run python notebooks/02-preparacion-datos.py sample
 ```
 
-La preparación selecciona columnas, corrige tipos, imputa y elimina nulos residuales. Su salida en `data/interim/` es la entrada de todos los pasos siguientes.
+La preparación selecciona columnas, corrige tipos y elimina las filas sin `play_count`; conserva los demás faltantes para que el `Pipeline` los impute sólo con entrenamiento. Su salida en `data/interim/` es la entrada de todos los pasos siguientes.
 
 ### 5. Entrenar y registrar el modelo (flow de Prefect)
 
@@ -438,5 +438,5 @@ En las capturas de AWS y EC2 se ocultaron IPs, identificadores de instancia y de
 1. Entrenar el `champion` con la muestra completa o el dataset entero y ampliar el presupuesto de HPO.
 2. Sustituir TF-IDF + SVD por embeddings de texto para `desc` y `challenges`.
 3. Interpretar el modelo con importancia por permutación o SHAP.
-4. Mover la imputación de `02` dentro del `Pipeline`.
+4. Volver a correr el flow con las correcciones del cierre (imputación dentro del `Pipeline`) y servir las nuevas versiones desde `workspace.default`.
 5. Endurecer el despliegue: HTTPS con un proxy inverso, IP fija o dominio, arranque automático (`up -d` con `restart: unless-stopped`) y monitoreo.
